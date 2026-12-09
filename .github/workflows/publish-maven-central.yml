@@ -1,0 +1,97 @@
+# Manual deploy of the Curse You Build artifacts to the Sonatype Central Publisher Portal (JReleaser).
+#
+# Artifacts (namespace com.curseyoubuild):
+#   curseyoubuild-protocol  — JVM jar  (wire contract)
+#   curseyoubuild-client    — JVM jar  (agent-side client)
+#   curseyoubuild-sdk       — AAR      (embedded MCP server)
+#
+# Required secrets (Settings → Secrets and variables → Actions):
+#   MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD — Sonatype Central Portal User Token
+#   SIGNING_KEY                                      — ASCII-armored private GPG key
+#   SIGNING_PASSWORD                                 — passphrase of that key
+#
+# The version comes from gradle.properties (`version=…`): bump it there before publishing.
+name: Publish SDK to Maven Central (Portal)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "JReleaser dry run (stage and sign, no upload)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Stage, sign and deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set GNUPGHOME for gpg / JReleaser (COMMAND mode)
+        run: echo "GNUPGHOME=${RUNNER_TEMP}/jreleaser-gpg" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The wrapper pins the Gradle version, so setup-gradle restores the caches and drives ./gradlew.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+
+      - name: Import GPG key into GNUPGHOME
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_KEY:-}" ]; then
+            echo "::error::secret SIGNING_KEY is not set — add the ASCII-armored private GPG key."
+            exit 1
+          fi
+          mkdir -p "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "allow-loopback-pinentry" >>"$GNUPGHOME/gpg-agent.conf"
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --import
+          gpg --list-secret-keys --keyid-format=long
+
+      - name: Stage artifacts (unsigned Gradle publication)
+        env:
+          ORG_GRADLE_PROJECT_skipMavenSigning: "true"
+        run: |
+          ./gradlew \
+            :protocol:publishMavenPublicationToStagingRepository \
+            :client:publishMavenPublicationToStagingRepository \
+            :sdk:publishReleasePublicationToStagingRepository \
+            --no-daemon --stacktrace
+
+      - name: Sign and deploy (JReleaser → Central Portal)
+        env:
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.SIGNING_PASSWORD }}
+          JRELEASER_MAVENCENTRAL_SONATYPE_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_SONATYPE_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${JRELEASER_MAVENCENTRAL_SONATYPE_USERNAME:-}" ] || [ -z "${JRELEASER_MAVENCENTRAL_SONATYPE_PASSWORD:-}" ]; then
+            echo "::error::secrets MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD are not set (User Token from central.sonatype.com)."
+            exit 1
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="--dryrun"
+          else
+            ARGS=""
+          fi
+          ./gradlew jreleaserDeploy --no-daemon --stacktrace $ARGS
+
+      - name: List signed artifacts
+        if: always()
+        run: |
+          find protocol/build/staging-deploy client/build/staging-deploy sdk/build/staging-deploy \
+            -type f 2>/dev/null | sort || true

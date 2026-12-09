@@ -1,0 +1,56 @@
+# JReleaser: sign and upload the staged Maven layout to the Sonatype Central Publisher Portal.
+#
+# Stage first (every published module, including :protocol and :client — the sdk depends on them):
+#   ./gradlew :protocol:publishMavenPublicationToStagingRepository \
+#             :client:publishMavenPublicationToStagingRepository \
+#             :sdk:publishReleasePublicationToStagingRepository
+# Then:
+#   ./gradlew jreleaserDeploy
+# CI does exactly that in .github/workflows/publish-maven-central.yml.
+project:
+  name: curseyoubuild-sdk
+  description: Debug-only embedded MCP server for Android apps.
+  languages:
+    java:
+      groupId: com.curseyoubuild
+      artifactId: curseyoubuild-sdk
+
+# Sign the staged files through the gpg CLI (COMMAND): no BouncyCastle inside the Gradle JVM.
+# The Gradle staging step runs unsigned (ORG_GRADLE_PROJECT_skipMavenSigning) and JReleaser
+# adds the .asc files for every artifact, including the protocol/client POMs.
+signing:
+  pgp:
+    active: ALWAYS
+    armored: true
+    verify: false
+    mode: COMMAND
+    command:
+      executable: gpg
+      args:
+        - "--batch"
+        - "--no-tty"
+        - "--pinentry-mode"
+        - "loopback"
+
+deploy:
+  maven:
+    mavenCentral:
+      sonatype:
+        active: RELEASE
+        url: https://central.sonatype.com/api/v1/publisher
+        applyMavenCentralRules: true
+        # PomChecker runs stock Maven and fails on <packaging>aar</packaging>; the POM is still
+        # valid for Central and the coordinate is accepted.
+        verifyPom: false
+        sign: true
+        namespace: com.curseyoubuild
+        stagingRepositories:
+          - protocol/build/staging-deploy
+          - client/build/staging-deploy
+          - sdk/build/staging-deploy
+        # The Android module publishes an .aar, not a .jar.
+        artifactOverrides:
+          - groupId: com.curseyoubuild
+            artifactId: curseyoubuild-sdk
+            jar: false
+            verifyPom: false

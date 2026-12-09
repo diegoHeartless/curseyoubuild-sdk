@@ -13,7 +13,7 @@ is not debuggable, and requires a pairing token for every call except `/health` 
 
 | | |
 |---|---|
-| **Maven** | `com.curseyoubuild:curseyoubuild-sdk` (not published yet — see [Install](#install)) |
+| **Maven** | `com.curseyoubuild:curseyoubuild-sdk` (manual Central deploy — see [Publishing](#publishing-to-maven-central); local `mavenLocal()` in the meantime) |
 | **Package** | `com.curseyoubuild.sdk` (host side), `com.curseyoubuild.client` (agent side) |
 | **Endpoint** | `http://127.0.0.1:8765` … `8775` (first free port wins) |
 | **Protocol** | MCP over Streamable HTTP, version `2025-06-18` (POST-only, no SSE) |
@@ -435,11 +435,35 @@ CI runs the same commands on every push and pull request to `main`
 ([`sdk.yml`](.github/workflows/sdk.yml)): JDK 17 (temurin), Gradle 8.11.1, unit tests first, then
 the assemble tasks.
 
+### Publishing to Maven Central
+
+[`publish-maven-central.yml`](.github/workflows/publish-maven-central.yml) is a **manual** workflow
+(Actions → *Publish SDK to Maven Central (Portal)* → *Run workflow*) that stages, signs and deploys
+the artifacts to the Sonatype Central Publisher Portal with JReleaser, the same way
+`closed-test-sdk` does:
+
+1. bump `version` in [`gradle.properties`](gradle.properties);
+2. stage every module — `:protocol` and `:client` first, `:sdk` last (it depends on `protocol`):
+   `./gradlew :protocol:publishMavenPublicationToStagingRepository :client:publishMavenPublicationToStagingRepository :sdk:publishReleasePublicationToStagingRepository`;
+3. `./gradlew jreleaserDeploy` signs the staged files with the `gpg` CLI
+   ([`jreleaser.yml`](jreleaser.yml), `signing.pgp.mode: COMMAND`) and uploads them to the Portal;
+4. open `central.sonatype.com` → *Deployments*, wait for validation, press **Publish**.
+
+Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curseyoubuild-client`,
+`com.curseyoubuild:curseyoubuild-sdk` (AAR with sources and javadoc jars).
+
+Secrets (Settings → Secrets and variables → Actions):
+`MAVEN_CENTRAL_USERNAME` / `MAVEN_CENTRAL_PASSWORD` (Central Portal User Token),
+`SIGNING_KEY` (ASCII-armored private key), `SIGNING_PASSWORD` (its passphrase).
+The `dry_run` input runs JReleaser with `--dryrun`: everything is staged and signed, nothing is
+uploaded. The POM layout can be overridden per-machine with `POM_URL`, `POM_DEVELOPER_*`,
+`POM_SCM_*` (see [`gradle/publishing.gradle.kts`](gradle/publishing.gradle.kts)).
+
 ---
 
 ## Status
 
 Pre-1.0 (`0.1.0-SNAPSHOT`). Working today: the full server, 26 tools, pairing, the three facades,
-the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Not wired yet:
-publishing to a remote repository, signing, JReleaser, and instrumentation/E2E tests. A license file
-has not been added yet.
+the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Release
+tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser. Not wired yet:
+instrumentation/E2E tests. A license file has not been added yet.
