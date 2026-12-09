@@ -26,9 +26,6 @@ dependencies {
     testImplementation(libs.junit)
 }
 
-// POM metadata (name, description, url, license, developers, scm) comes from the shared script.
-apply(from = rootProject.file("gradle/publishing.gradle.kts"))
-
 publishing {
     publications {
         create<MavenPublication>("maven") {
@@ -39,13 +36,14 @@ publishing {
                 description.set(
                     "Wire contract of Curse You Build: MCP tool catalog, protocol constants, error codes, JSON and argument validation.",
                 )
-                fillPom()
+                // url, license, developers, scm — see buildSrc/src/main/kotlin/Publishing.kt
+                fillCentralPom()
             }
         }
     }
 }
 
-centralStagingRepository()
+stagingRepositoryForCentral()
 
 // GPG: sign only when a secret key is available (locally via signing.* properties, in CI via
 // ORG_GRADLE_PROJECT_signing.*). Plain builds and staged JReleaser runs stay keyless.

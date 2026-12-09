@@ -457,7 +457,7 @@ Secrets (Settings → Secrets and variables → Actions):
 `SIGNING_KEY` (ASCII-armored private key), `SIGNING_PASSWORD` (its passphrase).
 The `dry_run` input runs JReleaser with `--dryrun`: everything is staged and signed, nothing is
 uploaded. The POM layout can be overridden per-machine with `POM_URL`, `POM_DEVELOPER_*`,
-`POM_SCM_*` (see [`gradle/publishing.gradle.kts`](gradle/publishing.gradle.kts)).
+`POM_SCM_*` (see [`buildSrc/src/main/kotlin/Publishing.kt`](buildSrc/src/main/kotlin/Publishing.kt)).
 
 ---
 
