@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../promptcode-"
+		},
+		{
+			"path": "../closed-test-sdk-1"
+		}
+	],
+	"settings": {}
+}

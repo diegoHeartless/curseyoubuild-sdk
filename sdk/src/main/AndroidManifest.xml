@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Loopback sockets still require INTERNET. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Lets the installed app resolve the agent's pairing entry point (package visibility on API 30+). -->
+    <queries>
+        <intent>
+            <action android:name="com.curseyoubuild.action.PAIR" />
+        </intent>
+    </queries>
+
+    <application>
+
+        <!-- Auto-install before Application.onCreate; remove with tools:node="remove" for manual control. -->
+        <provider
+            android:name="com.curseyoubuild.sdk.internal.CybInitProvider"
+            android:authorities="${applicationId}.curseyoubuild-init"
+            android:exported="false"
+            android:initOrder="200"
+            android:multiprocess="false" />
+
+        <!-- Shows the pairing PIN. Exported so an agent app can bring it up on the device. -->
+        <activity
+            android:name="com.curseyoubuild.sdk.CybPairingActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Curse You Build"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="com.curseyoubuild.action.PAIR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
