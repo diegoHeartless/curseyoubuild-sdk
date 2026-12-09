@@ -1,4 +1,4 @@
-# Сборка и тесты SDK (push/PR). Публикация в Maven Central — отдельным workflow.
+# Build and unit tests (push/PR). Publishing to Maven Central is a separate workflow.
 name: SDK
 
 on:
