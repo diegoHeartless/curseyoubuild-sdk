@@ -38,7 +38,7 @@ publishing {
                     "Agent-side client of Curse You Build: loopback discovery, JSON-RPC and REST calls, persisted pairing tokens, OpenAI tool bridging.",
                 )
                 // url, license, developers, scm — see buildSrc/src/main/kotlin/Publishing.kt
-                fillCentralPom()
+                fillCentralPom(this)
             }
         }
     }

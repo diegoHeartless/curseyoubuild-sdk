@@ -37,7 +37,7 @@ publishing {
                     "Wire contract of Curse You Build: MCP tool catalog, protocol constants, error codes, JSON and argument validation.",
                 )
                 // url, license, developers, scm — see buildSrc/src/main/kotlin/Publishing.kt
-                fillCentralPom()
+                fillCentralPom(this)
             }
         }
     }

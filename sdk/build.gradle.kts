@@ -62,7 +62,7 @@ publishing {
                     "Debug-only embedded MCP server for Android apps: inspect and drive the running app over loopback HTTP (UI, input, logs, crashes, network, prefs, SQLite, files, checks).",
                 )
                 // url, license, developers, scm — see buildSrc/src/main/kotlin/Publishing.kt
-                fillCentralPom()
+                fillCentralPom(this)
             }
         }
     }

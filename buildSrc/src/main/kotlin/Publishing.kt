@@ -5,38 +5,45 @@
 import org.gradle.api.Project
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPom
-import org.gradle.api.publish.maven.internal.publication.DefaultMavenPom
 import org.gradle.api.publish.tasks.GenerateModuleMetadata
 
-/** POM metadata required by Maven Central, overridable with -P (POM_URL, POM_DEVELOPER_*, POM_SCM_*). */
-fun MavenPom.fillCentralPom() {
-    val pomProject = (this as DefaultMavenPom).project
-    val prop = { name: String -> pomProject.findProperty(name) as String? }
+/**
+ * POM metadata required by Maven Central (url, license, developers, scm), overridable with
+ * -P (POM_URL, POM_DEVELOPER_*, POM_SCM_*).
+ *
+ * The receiver is the module's own `Project`: reading properties through it avoids relying on
+ * Gradle's internal DefaultMavenPom, which is not public API.
+ */
+fun Project.fillCentralPom(pom: MavenPom) {
+    val prop = { name: String -> findProperty(name) as String? }
     val repoUrl = prop("POM_URL") ?: "https://github.com/diegoHeartless/curseyoubuild-sdk"
-    url.set(repoUrl)
-    licenses {
-        license {
-            name.set("The Apache License, Version 2.0")
-            url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
-            distribution.set("repo")
+    with(pom) {
+        url.set(repoUrl)
+        licenses {
+            license {
+                name.set("The Apache License, Version 2.0")
+                url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                distribution.set("repo")
+            }
         }
-    }
-    developers {
-        developer {
-            id.set(prop("POM_DEVELOPER_ID") ?: "diegoHeartless")
-            name.set(prop("POM_DEVELOPER_NAME") ?: "Curse You Build")
+        developers {
+            developer {
+                id.set(prop("POM_DEVELOPER_ID") ?: "diegoHeartless")
+                name.set(prop("POM_DEVELOPER_NAME") ?: "Curse You Build")
+                url.set(prop("POM_DEVELOPER_URL") ?: repoUrl)
+            }
         }
-    }
-    scm {
-        url.set(prop("POM_SCM_URL") ?: repoUrl)
-        connection.set(
-            prop("POM_SCM_CONNECTION")
-                ?: "scm:git:git://github.com/diegoHeartless/curseyoubuild-sdk.git",
-        )
-        developerConnection.set(
-            prop("POM_SCM_DEVELOPER_CONNECTION")
-                ?: "scm:git:ssh://git@github.com/diegoHeartless/curseyoubuild-sdk.git",
-        )
+        scm {
+            url.set(prop("POM_SCM_URL") ?: repoUrl)
+            connection.set(
+                prop("POM_SCM_CONNECTION")
+                    ?: "scm:git:git://github.com/diegoHeartless/curseyoubuild-sdk.git",
+            )
+            developerConnection.set(
+                prop("POM_SCM_DEVELOPER_CONNECTION")
+                    ?: "scm:git:ssh://git@github.com/diegoHeartless/curseyoubuild-sdk.git",
+            )
+        }
     }
 }
 

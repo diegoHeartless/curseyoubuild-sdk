@@ -465,5 +465,5 @@ uploaded. The POM layout can be overridden per-machine with `POM_URL`, `POM_DEVE
 
 Pre-1.0 (`0.1.0-SNAPSHOT`). Working today: the full server, 26 tools, pairing, the three facades,
 the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Release
-tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser. Not wired yet:
-instrumentation/E2E tests. A license file has not been added yet.
+tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser, Apache-2.0
+([`LICENSE`](LICENSE)). Not wired yet: instrumentation/E2E tests.
