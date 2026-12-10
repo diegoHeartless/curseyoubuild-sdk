@@ -1,0 +1,4 @@
+# The wrapper must keep LF endings so the shebang works on the Linux CI runners,
+# and the Unix script must stay executable in the index (mode 100755).
+gradlew text eol=lf
+gradlew.bat text eol=crlf

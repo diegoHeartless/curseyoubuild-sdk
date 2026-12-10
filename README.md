@@ -455,9 +455,24 @@ Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curs
 Secrets (Settings → Secrets and variables → Actions):
 `MAVEN_CENTRAL_USERNAME` / `MAVEN_CENTRAL_PASSWORD` (Central Portal User Token),
 `SIGNING_KEY` (ASCII-armored private key), `SIGNING_PASSWORD` (its passphrase).
-The `dry_run` input runs JReleaser with `--dryrun`: everything is staged and signed, nothing is
-uploaded. The POM layout can be overridden per-machine with `POM_URL`, `POM_DEVELOPER_*`,
-`POM_SCM_*` (see [`buildSrc/src/main/kotlin/Publishing.kt`](buildSrc/src/main/kotlin/Publishing.kt)).
+
+Preparing the GPG key (one-time):
+
+```bash
+gpg --full-generate-key                        # RSA 4096, no expiry
+gpg --list-secret-keys --keyid-format=long     # take <KEY_ID> from "sec   rsa4096/<KEY_ID> …"
+gpg --keyserver keys.openpgp.org --send-keys <KEY_ID>   # Central fetches the public key there
+
+# SIGNING_KEY must carry the public *and* the secret blocks, otherwise `gpg --import` in CI
+# answers "No public key" (`--export-secret-keys` alone may ship secret packets only):
+{ gpg --armor --export <KEY_ID>; gpg --armor --export-secret-keys <KEY_ID>; } > signing-private.asc
+```
+
+Paste the whole `signing-private.asc` into `SIGNING_KEY`, the key passphrase into
+`SIGNING_PASSWORD`, and delete the file afterwards. The `dry_run` input runs JReleaser with
+`--dryrun`: everything is staged and signed, nothing is uploaded. The POM layout can be overridden
+per-machine with `POM_URL`, `POM_DEVELOPER_*`, `POM_SCM_*`
+(see [`buildSrc/src/main/kotlin/Publishing.kt`](buildSrc/src/main/kotlin/Publishing.kt)).
 
 ---
 
