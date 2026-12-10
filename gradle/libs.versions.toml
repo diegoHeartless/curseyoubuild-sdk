@@ -2,7 +2,7 @@
 agp = "8.10.1"
 kotlin = "2.2.10"
 junit = "4.13.2"
-curseyoubuildSdk = "0.1.0-SNAPSHOT"
+curseyoubuildSdk = "0.1.0"
 jreleaser = "1.23.0"
 
 [libraries]

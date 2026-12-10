@@ -79,9 +79,9 @@ The artifacts are **not published to any repository yet**, so pick one of the tw
 repositories { mavenLocal() }
 
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0-SNAPSHOT")
+    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
     // agent side, if the agent runs on the same machine/project:
-    // implementation("com.curseyoubuild:curseyoubuild-client:0.1.0-SNAPSHOT")
+    // implementation("com.curseyoubuild:curseyoubuild-client:0.1.0")
 }
 ```
 
@@ -95,7 +95,7 @@ includeBuild("../curseyoubuild-sdk")
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0-SNAPSHOT")
+    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
 }
 ```
 
@@ -478,7 +478,7 @@ per-machine with `POM_URL`, `POM_DEVELOPER_*`, `POM_SCM_*`
 
 ## Status
 
-Pre-1.0 (`0.1.0-SNAPSHOT`). Working today: the full server, 26 tools, pairing, the three facades,
+Pre-1.0 (`0.1.0`). Working today: the full server, 26 tools, pairing, the three facades,
 the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Release
 tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser, Apache-2.0
 ([`LICENSE`](LICENSE)). Not wired yet: instrumentation/E2E tests.
