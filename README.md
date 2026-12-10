@@ -328,7 +328,7 @@ canonical-path checks (no absolute paths, no `..`, no symlink escapes).
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
 | `/health` | `GET` | — | Discovery and pairing state. |
-| `/pair` | `POST` | PIN | `{"pin":"123456"}` → `{"token":…}`. |
+| `/pair` | `POST` | PIN (today) or signature key ([plan](docs/signature-auth.md)) | `{"pin":"123456"}` → `{"token":…}`. |
 | `/unpair` | `POST` | token | Revokes the token. |
 | `/mcp` | `POST` | token | MCP JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`. |
 | `/tool/<name>` | `POST` | token | REST alias: `{"args":{…}}` (bare object also accepted). |
@@ -397,6 +397,30 @@ installed `Thread.UncaughtExceptionHandler`.
 
 ---
 
+## Limiting who may use the debug server
+
+Today the only gate is the PIN: anyone who can open a pairing screen on a debuggable build and read
+6 digits can pair — which, on a shared team device, means "anyone". Restricting the surface to the
+build's author or a provisioned agent needs a **key whitelist baked into the debug build**:
+
+- the agent generates a key pair in `AndroidKeyStore` (private half non-exportable);
+- the host app ships only the matching **public** keys in `CybConfig` / the `cyb_public_keys`
+  resource — a public key is not a secret, so it can live in the APK and even in VCS;
+- pairing becomes a challenge–response (nonce + ECDSA P-256 signature) instead of a PIN;
+- access is granted and revoked by editing the whitelist and rebuilding; no private key is ever
+  distributed.
+
+That is **not implemented yet** — the full design, wire format, threat model (including what it does
+*not* protect against: root, hooks, a repackaged APK) and the delivery order live in
+[docs/signature-auth.md](docs/signature-auth.md). Until it lands, the available answers are:
+
+| Need | Today |
+|---|---|
+| Only the author's machine may pair | Ship the SDK only from the author's checkout (`mavenLocal()` / `includeBuild`), keep the pairing screen off-camera, and `POST /unpair` when a device is handed over. Weak: anyone who builds the app themselves is still their own author. |
+| A key-based whitelist | [Plan](docs/signature-auth.md) (§4 configuration, §8 agent workflow). |
+
+---
+
 ## Security model
 
 - **Debug-only.** `install` returns `false` when the host APK is not `debuggable`; nothing starts.
@@ -412,7 +436,9 @@ installed `Thread.UncaughtExceptionHandler`.
 
 Because the pairing activity is exported (so an agent app can bring it up on the device), anyone
 holding an unlocked debug device can pair with it. That is acceptable for debug builds — which is
-exactly why the SDK refuses to run in release.
+exactly why the SDK refuses to run in release. A per-key whitelist that restricts pairing to
+provisioned requesters is designed in [docs/signature-auth.md](docs/signature-auth.md); it raises
+the bar for a *shared* device without pretending to stop the device owner.
 
 ---
 
