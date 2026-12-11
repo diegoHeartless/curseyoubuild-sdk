@@ -7,7 +7,7 @@ plugins {
     signing
 }
 
-group = "com.curseyoubuild"
+group = "com.groundspaceteam"
 version = rootProject.version
 
 android {

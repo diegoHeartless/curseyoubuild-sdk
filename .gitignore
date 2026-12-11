@@ -10,3 +10,6 @@
 local.properties
 **/build/
 *.hprof
+# Private key exports for signing (*never* commit these)
+*.asc
+*.gpg

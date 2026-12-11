@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.jreleaser)
 }
 
-group = "com.curseyoubuild"
+group = "com.groundspaceteam"
 version = providers.gradleProperty("version").get()
 
 // jreleaserDeploy does not auto-stage modules — the workflow publishes every

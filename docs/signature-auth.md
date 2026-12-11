@@ -2,7 +2,7 @@
 
 **Status:** implemented in the current tree (unreleased, pre-1.0). Section §10 tracks what landed;
 §11 records the answers chosen for the open questions.
-**Scope:** debug-only surface of `com.curseyoubuild:curseyoubuild-sdk`.
+**Scope:** debug-only surface of `com.groundspaceteam:curseyoubuild-sdk`.
 **Audience:** SDK maintainers, the agent-side tooling authors, and consumers who need to know what
 this does and does not protect.
 

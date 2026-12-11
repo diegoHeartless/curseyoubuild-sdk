@@ -12,7 +12,9 @@ project:
   description: Debug-only embedded MCP server for Android apps.
   languages:
     java:
-      groupId: com.curseyoubuild
+      # Group of every published artifact; must be a verified namespace on central.sonatype.com.
+      # Kotlin packages stay com.curseyoubuild.* (same split as closed-test-sdk: group != package).
+      groupId: com.groundspaceteam
       artifactId: curseyoubuild-sdk
 
 # Sign the staged files through the gpg CLI (COMMAND): no BouncyCastle inside the Gradle JVM.
@@ -43,14 +45,14 @@ deploy:
         # valid for Central and the coordinate is accepted.
         verifyPom: false
         sign: true
-        namespace: com.curseyoubuild
+        namespace: com.groundspaceteam
         stagingRepositories:
           - protocol/build/staging-deploy
           - client/build/staging-deploy
           - sdk/build/staging-deploy
         # The Android module publishes an .aar, not a .jar.
         artifactOverrides:
-          - groupId: com.curseyoubuild
+          - groupId: com.groundspaceteam
             artifactId: curseyoubuild-sdk
             jar: false
             verifyPom: false

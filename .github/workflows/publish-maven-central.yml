@@ -1,6 +1,6 @@
 # Manual deploy of the Curse You Build artifacts to the Sonatype Central Publisher Portal (JReleaser).
 #
-# Artifacts (namespace com.curseyoubuild):
+# Artifacts (namespace com.groundspaceteam):
 #   curseyoubuild-protocol  — JVM jar  (wire contract)
 #   curseyoubuild-client    — JVM jar  (agent-side client)
 #   curseyoubuild-sdk       — AAR      (embedded MCP server)

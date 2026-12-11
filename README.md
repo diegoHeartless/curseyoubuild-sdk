@@ -14,7 +14,7 @@ is not debuggable, and requires a pairing token for every call except `/health`,
 
 | | |
 |---|---|
-| **Maven** | `com.curseyoubuild:curseyoubuild-sdk` (manual Central deploy — see [Publishing](#publishing-to-maven-central); local `mavenLocal()` in the meantime) |
+| **Maven** | `com.groundspaceteam:curseyoubuild-sdk` (manual Central deploy — see [Publishing](#publishing-to-maven-central); local `mavenLocal()` in the meantime) |
 | **Package** | `com.curseyoubuild.sdk` (host side), `com.curseyoubuild.client` (agent side) |
 | **Endpoint** | `http://127.0.0.1:8765` … `8775` (first free port wins) |
 | **Protocol** | MCP over Streamable HTTP, version `2025-06-18` (POST-only, no SSE) |
@@ -80,9 +80,9 @@ The artifacts are **not published to any repository yet**, so pick one of the tw
 repositories { mavenLocal() }
 
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
+    debugImplementation("com.groundspaceteam:curseyoubuild-sdk:0.1.0")
     // agent side, if the agent runs on the same machine/project:
-    // implementation("com.curseyoubuild:curseyoubuild-client:0.1.0")
+    // implementation("com.groundspaceteam:curseyoubuild-client:0.1.0")
 }
 ```
 
@@ -96,7 +96,7 @@ includeBuild("../curseyoubuild-sdk")
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
+    debugImplementation("com.groundspaceteam:curseyoubuild-sdk:0.1.0")
 }
 ```
 
@@ -392,7 +392,7 @@ a minute answers `429 rate_limited`. `/challenge` on a PIN build, or `/pair` whi
 
 ## Agent-side client
 
-`com.curseyoubuild:curseyoubuild-client` speaks both surfaces and bridges the tools into an
+`com.groundspaceteam:curseyoubuild-client` speaks both surfaces and bridges the tools into an
 OpenAI-style function-calling loop.
 
 ```kotlin
@@ -548,8 +548,11 @@ the artifacts to the Sonatype Central Publisher Portal with JReleaser, the same 
    ([`jreleaser.yml`](jreleaser.yml), `signing.pgp.mode: COMMAND`) and uploads them to the Portal;
 5. open `central.sonatype.com` → *Deployments*, wait for validation, press **Publish**.
 
-Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curseyoubuild-client`,
-`com.curseyoubuild:curseyoubuild-sdk` (AAR with sources and javadoc jars).
+Coordinates: `com.groundspaceteam:curseyoubuild-protocol`, `com.groundspaceteam:curseyoubuild-client`,
+`com.groundspaceteam:curseyoubuild-sdk` (AAR with sources and javadoc jars). The group is the
+**verified Central Portal namespace** `com.groundspaceteam` (central.sonatype.com → *Namespaces*);
+Kotlin packages stay `com.curseyoubuild.*`, exactly as `closed-test-sdk` publishes
+`com.groundspaceteam:closed-test-sdk` from `io.closedtest.*`.
 
 Secrets (Settings → Secrets and variables → Actions):
 `MAVEN_CENTRAL_USERNAME` / `MAVEN_CENTRAL_PASSWORD` (Central Portal User Token),
