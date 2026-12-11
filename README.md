@@ -79,9 +79,9 @@ The artifacts are **not published to any repository yet**, so pick one of the tw
 repositories { mavenLocal() }
 
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0-SNAPSHOT")
+    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
     // agent side, if the agent runs on the same machine/project:
-    // implementation("com.curseyoubuild:curseyoubuild-client:0.1.0-SNAPSHOT")
+    // implementation("com.curseyoubuild:curseyoubuild-client:0.1.0")
 }
 ```
 
@@ -95,7 +95,7 @@ includeBuild("../curseyoubuild-sdk")
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0-SNAPSHOT")
+    debugImplementation("com.curseyoubuild:curseyoubuild-sdk:0.1.0")
 }
 ```
 
@@ -481,15 +481,30 @@ Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curs
 Secrets (Settings → Secrets and variables → Actions):
 `MAVEN_CENTRAL_USERNAME` / `MAVEN_CENTRAL_PASSWORD` (Central Portal User Token),
 `SIGNING_KEY` (ASCII-armored private key), `SIGNING_PASSWORD` (its passphrase).
-The `dry_run` input runs JReleaser with `--dryrun`: everything is staged and signed, nothing is
-uploaded. The POM layout can be overridden per-machine with `POM_URL`, `POM_DEVELOPER_*`,
-`POM_SCM_*` (see [`buildSrc/src/main/kotlin/Publishing.kt`](buildSrc/src/main/kotlin/Publishing.kt)).
+
+Preparing the GPG key (one-time):
+
+```bash
+gpg --full-generate-key                        # RSA 4096, no expiry
+gpg --list-secret-keys --keyid-format=long     # take <KEY_ID> from "sec   rsa4096/<KEY_ID> …"
+gpg --keyserver keys.openpgp.org --send-keys <KEY_ID>   # Central fetches the public key there
+
+# SIGNING_KEY must carry the public *and* the secret blocks, otherwise `gpg --import` in CI
+# answers "No public key" (`--export-secret-keys` alone may ship secret packets only):
+{ gpg --armor --export <KEY_ID>; gpg --armor --export-secret-keys <KEY_ID>; } > signing-private.asc
+```
+
+Paste the whole `signing-private.asc` into `SIGNING_KEY`, the key passphrase into
+`SIGNING_PASSWORD`, and delete the file afterwards. The `dry_run` input runs JReleaser with
+`--dryrun`: everything is staged and signed, nothing is uploaded. The POM layout can be overridden
+per-machine with `POM_URL`, `POM_DEVELOPER_*`, `POM_SCM_*`
+(see [`buildSrc/src/main/kotlin/Publishing.kt`](buildSrc/src/main/kotlin/Publishing.kt)).
 
 ---
 
 ## Status
 
-Pre-1.0 (`0.1.0-SNAPSHOT`). Working today: the full server, 26 tools, pairing, the three facades,
+Pre-1.0 (`0.1.0`). Working today: the full server, 26 tools, pairing, the three facades,
 the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Release
 tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser, Apache-2.0
 ([`LICENSE`](LICENSE)). Not wired yet: instrumentation/E2E tests.
