@@ -537,12 +537,16 @@ the assemble tasks.
 the artifacts to the Sonatype Central Publisher Portal with JReleaser, the same way
 `closed-test-sdk` does:
 
-1. bump `version` in [`gradle.properties`](gradle.properties);
-2. stage every module — `:protocol` and `:client` first, `:sdk` last (it depends on `protocol`):
+1. bump `version` in [`gradle.properties`](gradle.properties) — a `-SNAPSHOT` version fails the
+   workflow immediately, because the `mavenCentral` deployer is `active: RELEASE` and JReleaser would
+   otherwise exit without staging, signing or uploading anything;
+2. the workflow imports the GPG key, then **signs a throwaway file** to prove that
+   `SIGNING_PASSWORD` really unlocks it (see below) before spending time on the build;
+3. stage every module — `:protocol` and `:client` first, `:sdk` last (it depends on `protocol`):
    `./gradlew :protocol:publishMavenPublicationToStagingRepository :client:publishMavenPublicationToStagingRepository :sdk:publishReleasePublicationToStagingRepository`;
-3. `./gradlew jreleaserDeploy` signs the staged files with the `gpg` CLI
+4. `./gradlew jreleaserDeploy` signs the staged files with the `gpg` CLI
    ([`jreleaser.yml`](jreleaser.yml), `signing.pgp.mode: COMMAND`) and uploads them to the Portal;
-4. open `central.sonatype.com` → *Deployments*, wait for validation, press **Publish**.
+5. open `central.sonatype.com` → *Deployments*, wait for validation, press **Publish**.
 
 Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curseyoubuild-client`,
 `com.curseyoubuild:curseyoubuild-sdk` (AAR with sources and javadoc jars).
@@ -550,6 +554,16 @@ Coordinates: `com.curseyoubuild:curseyoubuild-protocol`, `com.curseyoubuild:curs
 Secrets (Settings → Secrets and variables → Actions):
 `MAVEN_CENTRAL_USERNAME` / `MAVEN_CENTRAL_PASSWORD` (Central Portal User Token),
 `SIGNING_KEY` (ASCII-armored private key), `SIGNING_PASSWORD` (its passphrase).
+
+`SIGNING_PASSWORD` must match the key's passphrase **byte for byte**: gpg receives it through
+`--passphrase-fd 0`, so a wrong value only shows up as `gpg: signing failed: Bad passphrase`. The
+workflow's *Verify GPG key and passphrase* step signs a probe file with the exact value first and,
+if that fails, retries with CR line endings and trailing whitespace stripped (a secret pasted from a
+file often carries them) and hands the working value to JReleaser. If none of the variants work the
+job stops before staging and prints the imported key, the secret length and whether it contains CR /
+trailing whitespace / non-ASCII characters — never the value itself. Keep the passphrase ASCII: a
+Cyrillic or otherwise non-ASCII passphrase can be re-encoded on the way into the secret, which gpg
+sees as a different passphrase.
 
 Preparing the GPG key (one-time):
 

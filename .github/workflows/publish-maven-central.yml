@@ -8,9 +8,10 @@
 # Required secrets (Settings → Secrets and variables → Actions):
 #   MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD — Sonatype Central Portal User Token
 #   SIGNING_KEY                                      — ASCII-armored private GPG key
-#   SIGNING_PASSWORD                                 — passphrase of that key
+#   SIGNING_PASSWORD                                 — passphrase of that key (must match it exactly)
 #
-# The version comes from gradle.properties (`version=…`): bump it there before publishing.
+# The version comes from gradle.properties (`version=…`): bump it there before publishing; a
+# -SNAPSHOT version is rejected because the mavenCentral deployer is `active: RELEASE`.
 name: Publish SDK to Maven Central (Portal)
 
 on:
@@ -33,6 +34,22 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Check release version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version=//p' gradle.properties | tail -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::gradle.properties has no version= line."
+            exit 1
+          fi
+          case "$version" in
+            *-SNAPSHOT)
+              echo "::error::gradle.properties pins $version. The mavenCentral deployer is active: RELEASE, so JReleaser would exit without staging, signing or uploading anything. Set a release version first."
+              exit 1
+              ;;
+          esac
+          echo "Publishing $version"
 
       - name: Set GNUPGHOME for gpg / JReleaser (COMMAND mode)
         run: echo "GNUPGHOME=${RUNNER_TEMP}/jreleaser-gpg" >> "$GITHUB_ENV"
@@ -62,6 +79,73 @@ jobs:
           printf '%s\n' "$SIGNING_KEY" | gpg --batch --import
           gpg --list-secret-keys --keyid-format=long
 
+      # JReleaser passes the passphrase to `gpg --passphrase-fd 0`, so a passphrase that does not
+      # match the imported key only surfaces as "gpg: signing failed: Bad passphrase" *after* the
+      # whole publication was staged. Sign a throwaway file here instead: a mismatch fails the job
+      # in seconds, and the value that actually works is what JReleaser receives further down.
+      - name: Verify GPG key and passphrase
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          raw="${SIGNING_PASSWORD:-}"
+          # A secret pasted from a file often carries CR line endings and/or trailing whitespace;
+          # gpg compares the passphrase byte for byte, so try the plausible spellings in order.
+          cr_stripped="${raw//$'\r'/}"
+          trimmed="$(printf '%s' "$cr_stripped" | sed -e 's/[[:space:]]*$//')"
+
+          probe="$(mktemp -d)"
+          printf '%s\n' "curseyoubuild signing probe" >"$probe/probe.txt"
+
+          try_passphrase() {
+            rm -f "$probe/probe.txt.asc"
+            printf '%s\n' "$1" | gpg --batch --no-tty --pinentry-mode loopback \
+              --passphrase-fd 0 --armor --detach-sign \
+              --output "$probe/probe.txt.asc" "$probe/probe.txt"
+          }
+
+          passphrase=""
+          found=""
+          for candidate in "$raw" "$cr_stripped" "$trimmed" ""; do
+            if try_passphrase "$candidate" 2>"$probe/gpg.err"; then
+              passphrase="$candidate"
+              found=yes
+              break
+            fi
+          done
+
+          if [ -z "$found" ]; then
+            echo "----- gpg error -----"
+            cat "$probe/gpg.err" || true
+            echo "----- imported secret keys -----"
+            gpg --list-secret-keys --keyid-format=long || true
+            echo "----- secret SIGNING_PASSWORD (not printed) -----"
+            if [ -n "$raw" ]; then echo "set: yes"; else echo "set: no (empty)"; fi
+            echo "length: ${#raw}"
+            if [ "$cr_stripped" != "$raw" ]; then echo "contains CR characters: yes"; else echo "contains CR characters: no"; fi
+            if [ "$trimmed" != "$cr_stripped" ]; then echo "ends with whitespace: yes"; else echo "ends with whitespace: no"; fi
+            case "$raw" in
+              *[!\ -~]*) echo "contains non-ASCII characters: yes (check that the secret was not re-encoded, e.g. a Cyrillic passphrase)" ;;
+              *) echo "contains non-ASCII characters: no" ;;
+            esac
+            echo "::error::secret SIGNING_PASSWORD does not unlock the key imported from SIGNING_KEY (tried the exact value, CR-stripped, whitespace-trimmed and empty; the key itself needs a non-empty passphrase). Re-create the secret with the exact passphrase of the key listed above, then re-run."
+            exit 1
+          fi
+
+          gpg --batch --verify "$probe/probe.txt.asc" "$probe/probe.txt"
+          rm -rf "$probe"
+
+          if [ "$passphrase" != "$raw" ]; then
+            echo "::warning::SIGNING_PASSWORD needed normalisation (CR line endings or trailing whitespace) to unlock the key; JReleaser receives the normalised value. Re-create the secret with the exact passphrase to silence this."
+          fi
+
+          {
+            echo 'JRELEASER_GPG_PASSPHRASE<<CYB_GPG_PASSPHRASE_EOF'
+            printf '%s\n' "$passphrase"
+            echo 'CYB_GPG_PASSPHRASE_EOF'
+          } >>"$GITHUB_ENV"
+          echo "GPG key and passphrase verified."
+
       - name: Stage artifacts (unsigned Gradle publication)
         env:
           ORG_GRADLE_PROJECT_skipMavenSigning: "true"
@@ -74,7 +158,7 @@ jobs:
 
       - name: Sign and deploy (JReleaser → Central Portal)
         env:
-          JRELEASER_GPG_PASSPHRASE: ${{ secrets.SIGNING_PASSWORD }}
+          # JRELEASER_GPG_PASSPHRASE comes from GITHUB_ENV (cleaned by "Verify GPG key and passphrase").
           JRELEASER_MAVENCENTRAL_SONATYPE_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           JRELEASER_MAVENCENTRAL_SONATYPE_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
