@@ -70,7 +70,11 @@ class CybTokenStore(private val file: File = defaultFile()) {
     }
 
     companion object {
-        fun key(device: CybDevice): String = "${device.packageName}:${device.port}"
+        /**
+         * `packageName:port`; signature builds hide the package, so the port identifies the device
+         * there — which is still stable enough for loopback debugging.
+         */
+        fun key(device: CybDevice): String = "${device.packageName ?: "unknown"}:${device.port}"
 
         /** `~/.curseyoubuild/tokens.properties`, overridable with `-Dcurseyoubuild.home`. */
         fun defaultFile(): File {

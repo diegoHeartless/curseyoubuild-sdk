@@ -1,6 +1,7 @@
 package com.curseyoubuild.client
 
 import com.curseyoubuild.protocol.CybError
+import com.curseyoubuild.protocol.CybProtocol
 import com.curseyoubuild.protocol.JsonRpcError
 import com.curseyoubuild.protocol.McpProtocol
 import com.curseyoubuild.protocol.ToolCatalog
@@ -13,6 +14,9 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 
 class CybClientTest {
 
@@ -172,5 +176,60 @@ class CybClientTest {
     @Test
     fun `connectStored returns null for an unpaired device`() {
         assertNull(CybClient.connectStored(fake.device, store()))
+    }
+
+    // ---- signature mode ------------------------------------------------
+
+    private fun p256(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+        initialize(ECGenParameterSpec("secp256r1"))
+    }.generateKeyPair()
+
+    private fun withSignatureDevice(block: (FakeDevice, KeyPair) -> Unit) {
+        val pair = p256()
+        FakeDevice(signingPublicKey = pair.public, signingKeyId = "test-key").use { signatureFake ->
+            block(signatureFake, pair)
+        }
+    }
+
+    @Test
+    fun `pairWithKey answers a challenge and stores the token`() = withSignatureDevice { signatureFake, pair ->
+        val store = store()
+
+        val client = CybClient.pairWithKey(signatureFake.device, pair.private, "test-key", store)
+
+        assertTrue(client.isPaired())
+        assertEquals("test-token", store.get(signatureFake.device))
+        assertEquals(true, client.call("app.state").structured["ok"])
+    }
+
+    @Test
+    fun `pairWithKey derives the key id from the public key`() {
+        val pair = p256()
+        val derived = CybProtocol.keyIdOf(pair.public.encoded)
+        FakeDevice(signingPublicKey = pair.public, signingKeyId = derived).use { signatureFake ->
+            val client = CybClient.connect(signatureFake.device, "placeholder")
+
+            client.pairWithKey(pair.private, pair.public, persist = false)
+
+            assertTrue(client.isPaired())
+        }
+    }
+
+    @Test
+    fun `pairWithKey fails with bad_signature for a foreign key`() = withSignatureDevice { signatureFake, _ ->
+        val client = CybClient.connect(signatureFake.device, "placeholder")
+
+        val error = runCatching { client.pairWithKey(p256().private, "test-key", persist = false) }
+            .exceptionOrNull() as CybException
+
+        assertEquals(CybError.BAD_SIGNATURE, error.code)
+    }
+
+    @Test
+    fun `pair with a pin is disabled in signature mode`() = withSignatureDevice { signatureFake, _ ->
+        val error = runCatching { CybClient.pair(signatureFake.device, "123456", store = null) }
+            .exceptionOrNull() as CybException
+
+        assertEquals(CybError.DISABLED, error.code)
     }
 }

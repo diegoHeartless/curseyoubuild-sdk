@@ -9,7 +9,8 @@ calls, SharedPreferences, SQLite and files — then run verification checks to p
 healthy.
 
 Nothing is exposed to the network: the server binds `127.0.0.1`, refuses to start when the host APK
-is not debuggable, and requires a pairing token for every call except `/health` and `/pair`.
+is not debuggable, and requires a pairing token for every call except `/health`, `/challenge` and
+`/pair`.
 
 | | |
 |---|---|
@@ -44,7 +45,7 @@ apps, so the SDK keeps its own ring buffer).
 
 | Module | Platform | What it is |
 |---|---|---|
-| `protocol` | JVM | Wire contract: `ToolCatalog` (26 tool specs), `CybProtocol` constants, `CybError` codes, `McpProtocol`, minimal JSON reader/writer, `ToolArgs` validation. |
+| `protocol` | JVM | Wire contract: `ToolCatalog` (27 tool specs), `CybProtocol` constants, `CybError` codes, `McpProtocol`, minimal JSON reader/writer, `ToolArgs` validation. |
 | `sdk` | Android library | The embedded server: loopback HTTP, routing, auth/pairing, tool implementations, `CybLog` / `CybNetwork` / `CybCheck` facades, auto-install provider, pairing activity. |
 | `client` | JVM | Agent-side client: `CybDiscovery` (port scan), `CybClient` (JSON-RPC + REST), `CybTokenStore` (persisted pairing), `CybToolSource` (OpenAI tool bridging). |
 
@@ -168,6 +169,45 @@ val pin = CurseYouBuild.pairingCode()      // or read it programmatically
 CurseYouBuild.isPaired()                   // -> true after a successful pair
 ```
 
+#### Signature pairing (no PIN)
+
+Ship a whitelist of public keys and the build stops accepting PINs entirely: the caller must prove
+it holds a private key whose public half is baked into the APK.
+
+```kotlin
+CurseYouBuild.install(this, CybConfig(publicKeys = setOf("aB3xQ9k1Z8:MIIB…")))
+```
+
+or, without touching code, override the string resource (typically in `src/debug/res/values`):
+
+```xml
+<string name="cyb_public_keys" translatable="false">aB3xQ9k1Z8:MIIB…,Hh7pL2mN4c:MIIB…</string>
+```
+
+`GET /health` then answers `{"auth":"signature","keyIds":["aB3xQ9k1Z8"],…}` and carries no app
+metadata, and pairing is a challenge–response:
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/challenge -d '{"keyId":"aB3xQ9k1Z8"}'
+# {"ok":true,"nonce":"N2m1…","expires_in":60}
+
+# sign exactly: curseyoubuild/v1/pair\n<keyId>\n<nonce>   with SHA256withECDSA (P-256)
+curl -s -X POST http://127.0.0.1:8765/pair \
+  -d '{"keyId":"aB3xQ9k1Z8","nonce":"N2m1…","signature":"MEUCIQ…"}'
+# {"ok":true,"token":"…","protocol":1,...}
+```
+
+From the client the whole dance is one call:
+
+```kotlin
+CybClient.pairWithKey(device, privateKeyFromKeyStore, keyId)   // or pass the PublicKey to derive keyId
+```
+
+A nonce is single-use, expires after 60 s, and `/challenge` + `/pair` share a budget of 10 requests
+per minute. Adding or removing a requester is an edit to the whitelist plus a rebuild — private keys
+never leave their `AndroidKeyStore`. Design and threat model:
+[docs/signature-auth.md](docs/signature-auth.md).
+
 ### 3. Call a tool
 
 ```bash
@@ -276,7 +316,7 @@ Six checks are built in:
 
 ## Tools
 
-26 tools, grouped by namespace. Arguments are validated server-side; a `selector` matches widgets by
+27 tools, grouped by namespace. Arguments are validated server-side; a `selector` matches widgets by
 `id`, `text`, `text_contains`, `content_desc`, `tag`, `class`, `clickable`, `enabled` and `index`
 (all criteria must match), and the tree/find/screenshot tools work with both `View` hierarchies and
 Compose semantics.
@@ -284,7 +324,8 @@ Compose semantics.
 | Tool | Required args | What it does |
 |---|---|---|
 | **App** | | |
-| `health` | — | Liveness: package, protocol, pairing state, tool count. No token required. |
+| `health` | — | Liveness: protocol generation, auth mode, pairing state, tool count. No token required. |
+| `auth.whoami` | — | The authenticated caller: `keyId`, `authMode`, `paired`. |
 | `app.info` | — | Package, version name/code, debug flag, SDK level, ABI, process name, pid. |
 | `app.state` | — | Resumed activity/screen, fragments, dialogs, main-thread health, recent crashes; optional trimmed tree and log tail. |
 | `app.open` | `uri` | Fires `ACTION_VIEW` to jump to a deep link instead of tapping through the UI. |
@@ -327,8 +368,9 @@ canonical-path checks (no absolute paths, no `..`, no symlink escapes).
 
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
-| `/health` | `GET` | — | Discovery and pairing state. |
-| `/pair` | `POST` | PIN (today) or signature key ([plan](docs/signature-auth.md)) | `{"pin":"123456"}` → `{"token":…}`. |
+| `/health` | `GET` | — | Discovery and pairing state; reduced payload in signature mode. |
+| `/challenge` | `POST` | — | Signature mode only: `{"keyId":"…"}` → `{"nonce":"…","expires_in":60}`. |
+| `/pair` | `POST` | PIN or signed challenge | `{"pin":"123456"}` → `{"token":…}`, or `{"keyId":…,"nonce":…,"signature":…}`. |
 | `/unpair` | `POST` | token | Revokes the token. |
 | `/mcp` | `POST` | token | MCP JSON-RPC: `initialize`, `tools/list`, `tools/call`, `ping`. |
 | `/tool/<name>` | `POST` | token | REST alias: `{"args":{…}}` (bare object also accepted). |
@@ -339,8 +381,12 @@ version skew.
 
 Errors are stable and machine-readable — the envelope carries `{"error":{"code":…,"message":…,
 "data":…}}` with codes such as `not_paired`, `unauthorized`, `invalid_pin`, `pin_expired`,
-`unknown_tool`, `invalid_args`, `forbidden`, `too_large`, `timeout`, `no_activity`,
-`not_supported`, `method_not_allowed`, `protocol_mismatch`.
+`unknown_key`, `challenge_expired`, `bad_signature`, `rate_limited`, `disabled`, `unknown_tool`,
+`invalid_args`, `forbidden`, `too_large`, `timeout`, `no_activity`, `not_supported`,
+`method_not_allowed`, `protocol_mismatch`. Pairing failures are `403`
+(`unknown_key`, `challenge_expired`, `bad_signature`, `disabled`), and more than 10 auth requests in
+a minute answers `429 rate_limited`. `/challenge` on a PIN build, or `/pair` while
+`pairingEnabled = false`, answers `403 disabled`.
 
 ---
 
@@ -355,8 +401,12 @@ val devices: List<CybDevice> = CybDiscovery.scanParallel()
 val device = devices.firstOrNull() ?: error("no debug build with Curse You Build is running")
 
 // 2. Reuse a stored token, otherwise pair with the PIN from the on-device screen.
-//    Tokens live in ~/.curseyoubuild/tokens.properties, keyed by `package:port`.
+//    Tokens live in ~/.curseyoubuild/tokens.properties, keyed by `package:port`
+//    (`unknown:port` in signature mode, where the package is not disclosed).
 val client: CybClient = CybClient.connectOrPair(device, pin = "123456")
+
+// 2b. Signature builds: pair with the key that is whitelisted in the app instead.
+//     val client = CybClient.pairWithKey(device, keystorePrivateKey, "aB3xQ9k1Z8")
 
 // 3. Expose the tools to a model.
 val source = CybToolSource(client, prefix = "android_")
@@ -372,9 +422,15 @@ client.close()
 ```
 
 Other entry points: `CybClient.connect(device, token)`, `CybClient.connectStored(device)`,
-`client.ping()`, `client.unpair()`, `CybTools.offline()` (tool schemas without a connection, for
-prompt engineering), `CybTools.render(result)` (text summary of a result), and
-`CybDiscovery.health(port)` / `CybDiscovery.probe(port)` for raw probing.
+`CybClient.pairWithKey(device, privateKey, keyId)`, `client.ping()`, `client.unpair()`,
+`CybTools.offline()` (tool schemas without a connection, for prompt engineering),
+`CybTools.render(result)` (text summary of a result), and `CybDiscovery.health(port)` /
+`CybDiscovery.probe(port)` for raw probing.
+
+`CybDevice` reports the build's auth mode: `device.signatureMode` (`auth == "signature"`) and
+`device.keyIds`. In signature mode `packageName`, `label`, `deviceModel` and `appVersionName` are
+`null` — the server deliberately hides them from unauthenticated callers, so decide by port, or pair
+and ask `auth.whoami`.
 
 `CybException` exposes `code`, `status`, `data` and `isAuthFailure`, so a caller can re-pair instead
 of parsing messages.
@@ -389,8 +445,14 @@ data class CybConfig(
     val allowPortFallback: Boolean = true, // next free port in 8765..8775 when busy
     val recordStalls: Boolean = true,      // main-thread watchdog
     val installCrashHandler: Boolean = true, // records the crash, then the default handler runs
+    val publicKeys: Set<String> = emptySet(), // "keyId:base64url(publicKey)"; non-empty ⇒ signature pairing
+    val pairingEnabled: Boolean = true,    // turns pairing off entirely; ignored without a whitelist
 )
 ```
+
+`publicKeys` overrides the `cyb_public_keys` string resource — and the resource is what lets the
+auto-install path (`CybInitProvider`) be provisioned without code. `toString()` masks the whitelist:
+`<2 keys>`.
 
 The SDK never swallows crashes: the handler records the exception and delegates to the previously
 installed `Thread.UncaughtExceptionHandler`.
@@ -399,25 +461,27 @@ installed `Thread.UncaughtExceptionHandler`.
 
 ## Limiting who may use the debug server
 
-Today the only gate is the PIN: anyone who can open a pairing screen on a debuggable build and read
-6 digits can pair — which, on a shared team device, means "anyone". Restricting the surface to the
-build's author or a provisioned agent needs a **key whitelist baked into the debug build**:
+A PIN alone means "whoever finds the port and can read the screen". A whitelist of public keys
+makes the caller list explicit and revocable:
 
 - the agent generates a key pair in `AndroidKeyStore` (private half non-exportable);
 - the host app ships only the matching **public** keys in `CybConfig` / the `cyb_public_keys`
   resource — a public key is not a secret, so it can live in the APK and even in VCS;
-- pairing becomes a challenge–response (nonce + ECDSA P-256 signature) instead of a PIN;
+- pairing is a challenge–response (nonce + ECDSA P-256 signature) instead of a PIN;
 - access is granted and revoked by editing the whitelist and rebuilding; no private key is ever
   distributed.
 
-That is **not implemented yet** — the full design, wire format, threat model (including what it does
-*not* protect against: root, hooks, a repackaged APK) and the delivery order live in
-[docs/signature-auth.md](docs/signature-auth.md). Until it lands, the available answers are:
+The mode is picked automatically: a non-empty whitelist means `auth: "signature"`, an empty one
+keeps today's PIN flow. Details, wire format and the threat model (including what it does *not*
+protect against: root, hooks, a repackaged APK) live in
+[docs/signature-auth.md](docs/signature-auth.md).
 
-| Need | Today |
+| Need | How |
 |---|---|
-| Only the author's machine may pair | Ship the SDK only from the author's checkout (`mavenLocal()` / `includeBuild`), keep the pairing screen off-camera, and `POST /unpair` when a device is handed over. Weak: anyone who builds the app themselves is still their own author. |
-| A key-based whitelist | [Plan](docs/signature-auth.md) (§4 configuration, §8 agent workflow). |
+| Only provisioned machines may pair | Add their public keys to `publicKeys` / `cyb_public_keys` and rebuild. |
+| No pairing at all after provisioning | `pairingEnabled = false` with a non-empty whitelist; existing tokens keep working. |
+| Tell whose key was used | `auth.whoami` → `{keyId, authMode, paired}`. |
+| Rotate a leaked token | `POST /unpair`, or wipe the app's data. |
 
 ---
 
@@ -426,19 +490,24 @@ That is **not implemented yet** — the full design, wire format, threat model (
 - **Debug-only.** `install` returns `false` when the host APK is not `debuggable`; nothing starts.
 - **Loopback-only.** The socket binds `127.0.0.1`, so a device on the same Wi-Fi cannot reach it —
   only processes on the device (or an `adb forward` on the developer's machine) can.
-- **Token gated.** Only `/health` and `/pair` are anonymous. The token is 32 random bytes, compared
-  in constant time, revocable by `/unpair`.
-- **PIN gated pairing.** 6 digits, 5-minute TTL, max 5 attempts, burned on success.
+- **Token gated.** Only `/health`, `/challenge` and `/pair` are anonymous. The token is 32 random
+  bytes, compared in constant time, revocable by `/unpair`.
+- **PIN or key gated pairing.** With an empty whitelist: 6 digits, 5-minute TTL, max 5 attempts,
+  burned on success. With a whitelist: single-use nonce (60 s, max 8 live) plus an ECDSA P-256
+  signature over `curseyoubuild/v1/pair\n<keyId>\n<nonce>`, verified against the build's public
+  keys; `/challenge` + `/pair` share a budget of 10 requests per minute.
+- **Reduced disclosure.** `/health` in signature mode publishes the key ids (they are identifiers,
+  not secrets) and nothing about the host app, so an unauthorised caller cannot tell what is running.
 - **Read-only data access.** No write tools; SQL is validated as a single read-only statement; file
   access is confined to the sandbox.
 - **No network egress.** The SDK never uploads anything; the payload limit is 1 MiB per request and
   32 MiB per response.
 
 Because the pairing activity is exported (so an agent app can bring it up on the device), anyone
-holding an unlocked debug device can pair with it. That is acceptable for debug builds — which is
-exactly why the SDK refuses to run in release. A per-key whitelist that restricts pairing to
-provisioned requesters is designed in [docs/signature-auth.md](docs/signature-auth.md); it raises
-the bar for a *shared* device without pretending to stop the device owner.
+holding an unlocked debug device can pair with it when the build still uses PINs. A whitelist raises
+the bar for a *shared* device — the caller must hold a provisioned private key — without pretending
+to stop the device owner, root, or a repackaged APK. Nothing is logged about keys beyond the public
+`keyId` and the chosen mode.
 
 ---
 
@@ -504,7 +573,7 @@ per-machine with `POM_URL`, `POM_DEVELOPER_*`, `POM_SCM_*`
 
 ## Status
 
-Pre-1.0 (`0.1.0`). Working today: the full server, 26 tools, pairing, the three facades,
-the agent-side client, 76 unit tests (`protocol` 23, `client` 33, `sdk` 20) and CI. Release
-tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser, Apache-2.0
+Pre-1.0 (`0.1.0`). Working today: the full server, 27 tools, PIN **and** signature pairing, the
+three facades, the agent-side client, 120 unit tests (`protocol` 26, `client` 39, `sdk` 55) and CI.
+Release tooling: staged, signed (gpg CLI) Maven Central publication through JReleaser, Apache-2.0
 ([`LICENSE`](LICENSE)). Not wired yet: instrumentation/E2E tests.

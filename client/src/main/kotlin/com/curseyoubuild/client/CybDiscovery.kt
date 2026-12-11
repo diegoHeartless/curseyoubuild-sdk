@@ -55,7 +55,7 @@ object CybDiscovery {
 
     /** Builds a [CybDevice] from a `/health` payload. */
     fun fromHealth(health: Map<String, Any?>, port: Int): CybDevice = CybDevice(
-        packageName = health["package"] as? String ?: "",
+        packageName = health["package"] as? String,
         label = health["label"] as? String,
         port = (health["port"] as? Number)?.toInt() ?: port,
         paired = health["paired"] == true,
@@ -64,6 +64,8 @@ object CybDiscovery {
         appVersionName = health["app_version_name"] as? String,
         deviceSdk = (health["device_sdk"] as? Number)?.toInt(),
         toolCount = (health["tools"] as? Number)?.toInt() ?: 0,
+        auth = health["auth"] as? String ?: CybProtocol.AUTH_PIN,
+        keyIds = (health["keyIds"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
     )
 
     /** Raw `/health` payload, for diagnostics screens. */

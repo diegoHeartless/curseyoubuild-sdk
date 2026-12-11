@@ -19,16 +19,21 @@ internal class CybTokenStore(context: Context) {
 
     fun isPaired(): Boolean = token() != null
 
-    fun issue(): String {
+    fun issue(keyId: String? = null): String {
         val bytes = ByteArray(CybProtocol.TOKEN_BYTES)
         random.nextBytes(bytes)
         val token = bytes.toHex()
-        prefs.edit().putString(KEY_TOKEN, token).apply()
+        val editor = prefs.edit().putString(KEY_TOKEN, token)
+        if (keyId != null) editor.putString(KEY_KEY_ID, keyId) else editor.remove(KEY_KEY_ID)
+        editor.apply()
         return token
     }
 
+    /** The key id the current token was issued for; null for a PIN-issued token. */
+    fun pairedKeyId(): String? = prefs.getString(KEY_KEY_ID, null)?.takeIf { it.isNotEmpty() }
+
     fun revoke() {
-        prefs.edit().remove(KEY_TOKEN).apply()
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_KEY_ID).apply()
     }
 
     /** Constant-time comparison so a wrong token cannot be recovered by timing. */
@@ -56,6 +61,7 @@ internal class CybTokenStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "com.curseyoubuild.sdk.pairing"
         const val KEY_TOKEN = "token"
+        const val KEY_KEY_ID = "key_id"
         val HEX = "0123456789abcdef".toCharArray()
     }
 }

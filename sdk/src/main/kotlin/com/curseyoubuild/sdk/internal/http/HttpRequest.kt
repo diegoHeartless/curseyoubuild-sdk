@@ -63,6 +63,7 @@ internal class HttpResponse(
         408 -> "Request Timeout"
         413 -> "Payload Too Large"
         415 -> "Unsupported Media Type"
+        429 -> "Too Many Requests"
         500 -> "Internal Server Error"
         501 -> "Not Implemented"
         else -> "Status $status"

@@ -62,6 +62,7 @@ object ToolCatalog {
         const val CHECKS_RUN = "checks.run"
 
         const val HEALTH = "health"
+        const val AUTH_WHOAMI = "auth.whoami"
         const val RESET = "reset"
     }
 
@@ -132,6 +133,13 @@ object ToolCatalog {
             "Health",
             "Liveness probe. Reports the package, protocol version, pairing state and whether the " +
                 "server accepts tool calls. Answers without a token.",
+            obj("No arguments."),
+        ),
+        ToolSpec(
+            Names.AUTH_WHOAMI,
+            "Who am I",
+            "Reports which credential the current token was issued for: the key id used to pair (null " +
+                "in PIN mode), the auth mode of this build and the pairing state.",
             obj("No arguments."),
         ),
         ToolSpec(

@@ -45,6 +45,7 @@ internal class CybToolDispatcher(private val installation: CybInstallation) {
 
         return when {
             name == ToolCatalog.Names.HEALTH -> health()
+            name == ToolCatalog.Names.AUTH_WHOAMI -> whoami()
             name == ToolCatalog.Names.RESET -> reset(args)
             name.startsWith("app.") -> appTools.handle(name, args)
             name.startsWith("ui.") -> uiTools.handle(name, args)
@@ -74,6 +75,15 @@ internal class CybToolDispatcher(private val installation: CybInstallation) {
                 "stalls" to installation.stalls.count(),
                 "network" to installation.network.count(),
             ),
+        ),
+    )
+
+    /** Reports which credential the caller is using — handy for clients that support both modes. */
+    private fun whoami(): ToolResult = ToolResult(
+        linkedMapOf(
+            "keyId" to installation.tokens.pairedKeyId(),
+            "authMode" to installation.authMode,
+            "paired" to installation.tokens.isPaired(),
         ),
     )
 

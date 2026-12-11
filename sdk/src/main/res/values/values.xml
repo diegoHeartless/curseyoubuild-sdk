@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Public keys allowed to pair, each `keyId:base64url(X.509 public key)`, separated by commas,
+        semicolons or whitespace. Empty (the default) keeps PIN pairing.
+
+        Override this in the host app to provision keys without touching code, e.g.
+        `app/src/debug/res/values/curseyoubuild.xml`. A non-empty `CybConfig.publicKeys` wins.
+    -->
+    <string name="cyb_public_keys" translatable="false"></string>
+</resources>

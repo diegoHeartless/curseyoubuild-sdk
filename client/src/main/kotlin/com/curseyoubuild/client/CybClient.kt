@@ -7,6 +7,9 @@ import com.curseyoubuild.protocol.JsonRpcError
 import com.curseyoubuild.protocol.McpProtocol
 import com.curseyoubuild.protocol.ToolCatalog
 import java.io.File
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.Signature
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
@@ -144,6 +147,7 @@ class CybClient private constructor(
      *
      * The PIN is read from the pairing screen of the app under test; it is single-use and expires
      * after a few minutes, so there is no path to pair without a human looking at the device.
+     * Signature builds answer [CybError.DISABLED] here — use [pairWithKey] on those.
      */
     fun pair(pin: String, persist: Boolean = true): CybClient {
         val response = http.post(CybProtocol.PATH_PAIR, Json.write(mapOf("pin" to pin))).requireSuccess().json()
@@ -154,6 +158,44 @@ class CybClient private constructor(
         if (persist) tokenStore?.put(device, issued)
         return this
     }
+
+    /**
+     * Exchanges a signed challenge for a token and stores it (signature builds).
+     *
+     * The private key never leaves its holder: it signs `curseyoubuild/v1/pair\n<keyId>\n<nonce>`
+     * with `SHA256withECDSA`, and the server answers with a token only if the signature verifies
+     * against the public key provisioned for [keyId]. Pass a `PrivateKey` backed by
+     * `AndroidKeyStore` so the key material cannot be exported at all.
+     */
+    @JvmOverloads
+    fun pairWithKey(privateKey: PrivateKey, keyId: String, persist: Boolean = true): CybClient {
+        val challenge = http.post(CybProtocol.PATH_CHALLENGE, Json.write(mapOf("keyId" to keyId)))
+            .requireSuccess()
+            .json()
+        val nonce = challenge["nonce"] as? String
+            ?: throw CybException("the server did not return a challenge nonce", code = CybError.INTERNAL)
+
+        val signature = signPairingMessage(privateKey, CybProtocol.pairSigningMessage(keyId, nonce))
+        val body = Json.write(
+            linkedMapOf(
+                "keyId" to keyId,
+                "nonce" to nonce,
+                "signature" to base64Url(signature),
+            ),
+        )
+        val response = http.post(CybProtocol.PATH_PAIR, body).requireSuccess().json()
+        val issued = response["token"] as? String
+            ?: throw CybException("the server did not return a token", code = CybError.INTERNAL)
+        token = issued
+        sessionId = null
+        if (persist) tokenStore?.put(device, issued)
+        return this
+    }
+
+    /** [pairWithKey] with the key id derived from [publicKey]. */
+    @JvmOverloads
+    fun pairWithKey(privateKey: PrivateKey, publicKey: PublicKey, persist: Boolean = true): CybClient =
+        pairWithKey(privateKey, CybProtocol.keyIdOf(publicKey.encoded), persist)
 
     /** Revokes the token on the device and forgets it locally. */
     fun unpair() {
@@ -329,6 +371,28 @@ class CybClient private constructor(
         return CybToolResult(name, structured, text, images, isError)
     }
 
+    /** ECDSA P-256 only, matching what the server verifies. */
+    private fun signPairingMessage(privateKey: PrivateKey, message: String): ByteArray {
+        if (!privateKey.algorithm.equals("EC", ignoreCase = true)) {
+            throw CybException(
+                "pairing needs an EC P-256 key, got ${privateKey.algorithm}",
+                code = CybError.INVALID_ARGS,
+            )
+        }
+        return try {
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(privateKey)
+                update(message.toByteArray(Charsets.UTF_8))
+                sign()
+            }
+        } catch (e: Exception) {
+            throw CybException("failed to sign the challenge: ${e.message}", code = CybError.INTERNAL, cause = e)
+        }
+    }
+
+    private fun base64Url(bytes: ByteArray): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
     private fun rpcErrorName(code: Int): String = when (code) {
         JsonRpcError.PARSE_ERROR -> "json_parse_error"
         JsonRpcError.INVALID_REQUEST -> CybError.BAD_REQUEST
@@ -367,6 +431,18 @@ class CybClient private constructor(
             timeoutMs: Int = DEFAULT_TIMEOUT_MS,
         ): CybClient = CybClient(device, store, timeoutMs).pair(pin, persist = store != null)
 
+        /** Pairs with a provisioned key and returns a ready client (signature builds). */
+        @JvmStatic
+        @JvmOverloads
+        fun pairWithKey(
+            device: CybDevice,
+            privateKey: PrivateKey,
+            keyId: String,
+            store: CybTokenStore? = CybTokenStore(),
+            timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+        ): CybClient =
+            CybClient(device, store, timeoutMs).pairWithKey(privateKey, keyId, persist = store != null)
+
         /** Convenience: stored token, otherwise pair with [pin]. */
         @JvmStatic
         @JvmOverloads
@@ -381,7 +457,11 @@ class CybClient private constructor(
                 if (stored.isPaired()) return stored
             }
             val code = pin ?: throw CybException(
-                "device ${device.packageName} is not paired: show the pairing screen and pass its PIN",
+                if (device.signatureMode) {
+                    "device on port ${device.port} is not paired: pass its key with pairWithKey(...)"
+                } else {
+                    "device ${device.packageName ?: device.port} is not paired: show the pairing screen and pass its PIN"
+                },
                 code = CybError.NOT_PAIRED,
             )
             return pair(device, code, store, timeoutMs)

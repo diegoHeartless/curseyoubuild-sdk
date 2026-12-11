@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.curseyoubuild.sdk.CybConfig
 import com.curseyoubuild.sdk.CybLog
+import com.curseyoubuild.sdk.R
 
 /**
  * Process-wide entry point used by the public facades ([com.curseyoubuild.sdk.CybLog],
@@ -42,7 +43,11 @@ internal object CybRuntime {
         synchronized(this) {
             current?.let { return it }
 
-            val installation = CybInstallation(app, config)
+            val installation = CybInstallation(app, withResourceKeys(app, config))
+            if (!config.pairingEnabled && !installation.signatureMode) {
+                // Q5 in docs/signature-auth.md: never lock everybody out by a flag alone.
+                Log.w(TAG, "pairingEnabled=false is ignored without a public-key whitelist: PIN pairing stays on")
+            }
             if (config.installCrashHandler) installation.crashes.install()
             installation.activities.register(app as? android.app.Application ?: return null)
             if (config.recordStalls) installation.stalls.start()
@@ -60,9 +65,26 @@ internal object CybRuntime {
             installation.boundPort = port
 
             current = installation
-            recordLog(CybLog.Level.INFO, TAG, "debug server listening on 127.0.0.1:$port (paired=${installation.tokens.isPaired()})")
+            recordLog(
+                CybLog.Level.INFO,
+                TAG,
+                "debug server listening on 127.0.0.1:$port (auth=${installation.authMode}, " +
+                    "keys=${installation.allowList.size()}, paired=${installation.tokens.isPaired()})",
+            )
             return installation
         }
+    }
+
+    /**
+     * Resolves the whitelist: explicit [CybConfig.publicKeys] wins, otherwise the host's
+     * `cyb_public_keys` string resource is used, which is what makes the auto-install path
+     * provisionable without code changes.
+     */
+    private fun withResourceKeys(context: Context, config: CybConfig): CybConfig {
+        if (config.publicKeys.isNotEmpty()) return config
+        val raw = runCatching { context.getString(R.string.cyb_public_keys) }.getOrNull()
+        if (raw.isNullOrBlank()) return config
+        return config.copy(publicKeys = setOf(raw))
     }
 
     fun uninstall() {

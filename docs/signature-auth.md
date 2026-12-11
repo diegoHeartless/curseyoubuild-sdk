@@ -1,6 +1,7 @@
-# Signature auth for the debug server (plan)
+# Signature auth for the debug server
 
-**Status:** draft — not implemented. This document is the agreed design; the code follows it.
+**Status:** implemented in the current tree (unreleased, pre-1.0). Section §10 tracks what landed;
+§11 records the answers chosen for the open questions.
 **Scope:** debug-only surface of `com.curseyoubuild:curseyoubuild-sdk`.
 **Audience:** SDK maintainers, the agent-side tooling authors, and consumers who need to know what
 this does and does not protect.
@@ -9,7 +10,7 @@ this does and does not protect.
 
 ## 1. Problem
 
-The debug server is currently gated by three things only:
+Before this change the debug server was gated by three things only:
 
 1. `debuggable == true` — enforced in `sdk/.../internal/CybRuntime.kt` (`install()` refuses a release
    build);
@@ -80,9 +81,9 @@ GET /health HTTP/1.1
   without trying. It is an identifier, not a secret. Served only when `auth == "signature"`.
 - In signature mode the response carries **no app metadata** (`package`, `label`,
   `device_model`, `app_version_*`), because an unauthorised caller must not learn what app is
-  running. This is a deliberate break: `CybDiscovery.fromHealth` currently reads `package` and
-  `label` eagerly, so `CybDevice.packageName` / `CybDevice.label` become nullable
-  (`client/.../CybDiscovery.kt`, `client/.../CybDevice.kt`).
+  running. This is a deliberate break: `CybDiscovery.fromHealth` no longer defaults `package` to
+  `""`, so `CybDevice.packageName` / `CybDevice.label` are nullable and `CybTokenStore` keys tokens
+  by port when the package is unknown.
 
 ### 3.2 `POST /challenge`
 
@@ -170,7 +171,7 @@ Whitelist entries tolerate blank lines, whitespace and `#` comments so they can 
 `CybInitProvider` (`sdk/src/main/kotlin/com/curseyoubuild/sdk/internal/CybInitProvider.kt`) runs
 **before** `Application.onCreate`, so a whitelist passed only to `CybConfig(...)` is too late for the
 auto-installed case. Therefore the whitelist can also come from a string resource that the host app
-overrides:
+overrides (the SDK ships an empty default in `sdk/src/main/res/values/values.xml`):
 
 ```xml
 <!-- app/src/debug/res/values/curseyoubuild.xml -->
@@ -180,6 +181,10 @@ overrides:
     </string>
 </resources>
 ```
+
+`CybRuntime.install()` merges the resource into the effective config once, at install time — that
+happens before the provider's auto-install starts the server, so `CybInitProvider` itself stays
+unchanged.
 
 Precedence: **`CybConfig.publicKeys` (if non-empty) overrides the resource**. Empty in both places
 means PIN mode, i.e. exactly today's behaviour.
@@ -222,8 +227,8 @@ purpose (discovery needs it) and it says nothing about the private keys.
 - **No secrets in logs**: `Log`, the in-app log ring buffer (`CrashRecorder`, `LogRingBuffer`), the
   crash handler and the config `toString` must never see a private key, a signature or a full nonce
   line. `CybRuntime` logs the chosen mode only.
-- **Rate limiting**: at most 10 auth-path requests per minute (`/challenge` + `/pair` together).
-  Today there is no limit at all; without one the challenge route is a free CPU/allocation sink.
+- **Rate limiting**: at most 10 auth-path requests per minute (`/challenge` + `/pair` together),
+  answered as `429 RATE_LIMITED`. Without it the challenge route is a free CPU/allocation sink.
 - **Concurrency**: `CybHttpServer` serves four worker threads — the nonce store and the whitelist
   must be thread-safe.
 - **Body limits**: `MAX_BODY_BYTES` applies to `/challenge` and `/pair` like any other route.
@@ -233,22 +238,35 @@ purpose (discovery needs it) and it says nothing about the private keys.
 
 | Module | File | Change |
 |---|---|---|
-| `protocol` | `CybProtocol.kt` | `PATH_CHALLENGE`; `NONCE_BYTES = 32`, `CHALLENGE_TTL_MS = 60_000`, `CHALLENGE_MAX_LIVE = 8`, `KEY_ID_BYTES = 8`, `PAIR_SIGNING_DOMAIN`; `keyIdOf(publicKey)`; error codes `UNKNOWN_KEY`, `CHALLENGE_EXPIRED`, `BAD_SIGNATURE` |
+| `protocol` | `CybProtocol.kt` | `PATH_CHALLENGE`; `NONCE_BYTES = 32`, `CHALLENGE_TTL_MS = 60_000`, `CHALLENGE_MAX_LIVE = 8`, `KEY_ID_BYTES = 8`, `PAIR_SIGNING_DOMAIN`; `keyIdOf(publicKey)`; error codes `UNKNOWN_KEY`, `CHALLENGE_EXPIRED`, `BAD_SIGNATURE`, `RATE_LIMITED` |
 | `protocol` | `ToolCatalog.kt` | read-only `auth.whoami` → `{keyId, authMode, paired}`, so an agent can tell whose key it used |
 | `sdk` | `internal/KeyAllowList.kt` *(new)* | parse `keyId:pub`, `lookup(keyId)`, masked `toString` |
-| `sdk` | `internal/NonceStore.kt` *(new)* | `issue()`, `consume(nonce)`, TTL, cap, thread-safe |
+| `sdk` | `internal/NonceStore.kt` *(new)* | `issue()`, `consume(nonce, keyId)`, TTL, cap, thread-safe |
 | `sdk` | `internal/SignatureVerifier.kt` *(new)* | `supported()`, `verify(pub, message, signature)`, fail-closed |
 | `sdk` | `CybConfig.kt` | `publicKeys`, `pairingEnabled`, masked `toString` |
 | `sdk` | `internal/CybRouter.kt` | `/challenge`, signature branch of `/pair`, reduced `/health`, rate limit |
-| `sdk` | `internal/CybInitProvider.kt`, `res/values/values.xml` | read `cyb_public_keys` before `Application.onCreate` |
-| `sdk` | `internal/CybRuntime.kt` | pick the mode, log it without secrets |
+| `sdk` | `res/values/values.xml` | empty `cyb_public_keys` default the host app overrides |
+| `sdk` | `internal/CybRuntime.kt` | merge `cyb_public_keys` into the config, pick the mode, log it without secrets |
+| `sdk` | `CybPairingActivity.kt` | signature mode hides the PIN and lists the provisioned key ids instead |
 | `client` | `CybClient.kt` | `pairWithKey(privateKey, keyId)`; `pair(pin)` → `DISABLED` in signature mode |
 | `client` | `CybDiscovery.kt`, `CybDevice.kt` | nullable `packageName`/`label` |
 | agent (outside this repo) | `cyb.keygen`, `cyb.prove` | generate the pair in `AndroidKeyStore`; sign a nonce; never export the key |
 
 Existing error codes `UNAUTHORIZED`, `FORBIDDEN`, `DISABLED`, `INVALID_ARGS` are reused;
-`CybRouter.statusFor` maps the three new codes (`UNKNOWN_KEY`, `CHALLENGE_EXPIRED`,
-`BAD_SIGNATURE`) to `403`.
+`CybRouter.statusFor` maps the three new crypto codes (`UNKNOWN_KEY`, `CHALLENGE_EXPIRED`,
+`BAD_SIGNATURE`) to `403` and `RATE_LIMITED` to `429`.
+
+Implementation notes worth keeping in mind when editing this code:
+
+- Nonces are bound to the `keyId` that requested them (`consume(nonce, keyId)`), so a nonce issued
+  for key A cannot be redeemed with key B.
+- A nonce is consumed *before* the signature is checked, so a failed attempt cannot be retried
+  against the same challenge.
+- The `cyb_public_keys` resource is read through `R.string`, and Android collapses whitespace in
+  string resources; `KeyAllowList.split` therefore splits on `,`, `;`, spaces and newlines, and
+  strips `#` comments line by line.
+- `pairingEnabled = false` with an empty whitelist keeps PIN pairing and logs a warning (Q5) — it
+  never locks every caller out.
 
 ## 8. Agent workflow
 
@@ -265,7 +283,7 @@ with the SDK):
 
 ## 9. Test plan
 
-Unit (no Android runtime):
+Unit (no Android runtime) — all four suites are in the tree and green:
 
 - `SignatureVerifierTest` — valid vector, tampered message, wrong key, malformed DER, unsupported
   device → `false`.
@@ -273,7 +291,8 @@ Unit (no Android runtime):
 - `KeyAllowListTest` — parsing with comments/spaces, garbage entries ignored, lookup miss.
 - `CybProtocolTest` — `keyIdOf` vector is stable (the id is part of the wire contract).
 
-Integration (sample app + `curl`):
+Integration (sample app + `curl`) — steps 1–3 of §10 are checked automatically where possible; the
+matrix below is the manual pass to run before a release:
 
 | # | Scenario | Expected |
 |---|---|---|
@@ -289,26 +308,31 @@ Integration (sample app + `curl`):
 | A10 | >10 auth requests/minute | refused, server stays healthy |
 | A11 | host app logs during signature mode | no key, no signature, no nonce |
 
-Existing suites that must stay green: `protocol/ToolCatalogTest` (updated for `auth.whoami`),
-`client/CybClientTest`, `client/CybDiscoveryTest` (updated for nullable fields).
+Existing suites that must stay green: `protocol/ToolCatalogTest` (gained an `auth.whoami`
+read-only assertion), `client/CybClientTest`, `client/CybDiscoveryTest` (updated for nullable
+fields).
 
 ## 10. Delivery order and review gates
 
-1. `protocol` constants, `keyIdOf`, error codes, `auth.whoami` + tests.
-2. `sdk` crypto core: `SignatureVerifier`, `NonceStore`, `KeyAllowList` + isolated unit tests.
-3. `sdk` wiring: `CybConfig`, `values.xml`, `CybInitProvider`, `CybRouter`, `CybRuntime` + manual
-   curl matrix on the sample app.
-4. `client`: `pairWithKey`, nullable device model + updated client tests.
-5. Docs: this file, `README.md` (Configuration, Security model), `CHANGELOG.md`.
-6. Agent tooling (`cyb.keygen`, `cyb.prove`, skill) — separate change, outside this repository.
+1. ✅ `protocol` constants, `keyIdOf`, error codes, `auth.whoami` + tests.
+2. ✅ `sdk` crypto core: `SignatureVerifier`, `NonceStore`, `KeyAllowList` + isolated unit tests.
+3. ✅ `sdk` wiring: `CybConfig`, `values.xml`, `CybRouter`, `CybRuntime`, mode-aware
+   `CybPairingActivity` (`CybInitProvider` needed no change — the resource is merged at install
+   time). The curl matrix A1–A11 still has to be walked on a device by hand — every branch it covers
+   also has an automated counterpart (client/server unit tests, see §9), but loopback HTTP on a real
+   APK is not exercised by CI yet.
+4. ✅ `client`: `pairWithKey`, nullable device model + updated client tests.
+5. ✅ Docs: this file, `README.md` (Configuration, Security model, Status). The repo has no
+   `CHANGELOG.md`; release notes live in the GitHub release for each tag.
+6. ⏳ Agent tooling (`cyb.keygen`, `cyb.prove`, skill) — separate change, outside this repository.
 
 ## 11. Open questions
 
-| # | Question | Default if unanswered |
+| # | Question | Answer |
 |---|---|---|
-| Q1 | ECDSA P-256 only, or opt-in Ed25519 later | P-256 only |
+| Q1 | ECDSA P-256 only, or opt-in Ed25519 later | P-256 only (Ed25519 would be opt-in per `keyId`, never a silent fallback) |
 | Q2 | Does signature mode still require `debuggable` | Yes, unchanged |
-| Q3 | Is `keyIds` disclosed in `/health` before pairing | Yes (needed by discovery) |
+| Q3 | Is `keyIds` disclosed in `/health` before pairing | Yes (needed by discovery); nothing else about the app is |
 | Q4 | Which source wins, resource or `CybConfig` | `CybConfig` overrides the resource |
 | Q5 | Behaviour when `pairingEnabled = false` and the whitelist is empty | fall back to PIN + `WARN` log, never lock everyone out |
 | Q6 | Revocation without a rebuild | out of scope (invite/member-list variant) |

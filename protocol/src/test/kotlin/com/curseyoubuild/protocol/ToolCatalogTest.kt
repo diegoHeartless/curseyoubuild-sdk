@@ -70,6 +70,14 @@ class ToolCatalogTest {
     }
 
     @Test
+    fun `auth whoami is read-only and addressable`() {
+        val spec = ToolCatalog.find(ToolCatalog.Names.AUTH_WHOAMI)
+        assertNotNull(spec)
+        assertTrue(spec!!.readOnly)
+        assertEquals("auth.whoami", CybProtocol.toolName(CybProtocol.toolPath(spec.name)))
+    }
+
+    @Test
     fun `tool paths parse only single-segment names`() {
         assertEquals("/tool/ui.tree", CybProtocol.toolPath("ui.tree"))
         assertEquals("ui.tree", CybProtocol.toolName("/tool/ui.tree"))

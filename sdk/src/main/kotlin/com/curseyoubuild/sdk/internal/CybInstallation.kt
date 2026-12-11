@@ -26,6 +26,24 @@ internal class CybInstallation(
     val activities = ActivityTracker()
     val pairing = CybPairing()
 
+    /** Provisioned public keys; empty means the legacy PIN mode. */
+    val allowList = KeyAllowList(config.publicKeys)
+
+    val nonces = NonceStore()
+
+    /** `/challenge` + `/pair` share one budget so the unauthenticated surface stays cheap. */
+    val authRateLimit = AuthRateLimiter()
+
+    val authMode: String = if (allowList.isEmpty()) CybProtocol.AUTH_PIN else CybProtocol.AUTH_SIGNATURE
+
+    val signatureMode: Boolean get() = authMode == CybProtocol.AUTH_SIGNATURE
+
+    /**
+     * Pairing is on unless the host explicitly turned it off; with an empty whitelist the flag is
+     * ignored so a missing whitelist can never lock everybody out of a debug build.
+     */
+    val pairingEnabled: Boolean = config.pairingEnabled || !signatureMode
+
     val packageName: String = context.packageName
     val startedAtMs: Long = System.currentTimeMillis()
 
@@ -45,6 +63,31 @@ internal class CybInstallation(
         server = null
         stalls.stop()
         boundPort = 0
+    }
+}
+
+/**
+ * Sliding-window limiter for the unauthenticated auth routes.
+ *
+ * The challenge route allocates a nonce and the pair route runs a signature check, so without a cap
+ * either becomes a free CPU/allocation sink for anything on the device that finds the port.
+ */
+internal class AuthRateLimiter(
+    private val maxPerWindow: Int = 10,
+    private val windowMs: Long = 60_000L,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
+
+    private val lock = Any()
+    private val hits = ArrayDeque<Long>()
+
+    /** Records a hit and returns true, or returns false when the budget for the window is spent. */
+    fun tryAcquire(): Boolean = synchronized(lock) {
+        val now = nowMs()
+        while (hits.isNotEmpty() && now - hits.first() >= windowMs) hits.removeFirst()
+        if (hits.size >= maxPerWindow) return false
+        hits.addLast(now)
+        true
     }
 }
 

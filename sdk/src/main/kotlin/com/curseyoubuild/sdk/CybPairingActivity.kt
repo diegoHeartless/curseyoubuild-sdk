@@ -15,21 +15,25 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.curseyoubuild.protocol.CybProtocol
+import com.curseyoubuild.sdk.internal.CybInstallation
 import com.curseyoubuild.sdk.internal.CybRuntime
 import java.util.Locale
 
 /**
- * Pairing screen: shows the port and the short-lived PIN the agent must present.
+ * Pairing screen: shows the port and, in PIN builds, the short-lived PIN the agent must present.
  *
  * The PIN never leaves the device through any channel other than this screen, which is what keeps
  * the loopback server safe on a shared network: an attacker would need to read this screen to pair.
+ * In signature mode there is no PIN to show, so the screen lists the provisioned key ids instead.
  */
 class CybPairingActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var introView: TextView
     private lateinit var pinView: TextView
     private lateinit var expiresView: TextView
     private lateinit var statusView: TextView
+    private lateinit var newCodeButton: Button
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -63,14 +67,13 @@ class CybPairingActivity : Activity() {
         }
 
         root.addView(label("Curse You Build", 22f, Color.BLACK, bold = true))
-        root.addView(
-            label(
-                "Debug tool access for this app. Share the code below only with the tool you are using " +
-                    "— it grants read access to the app state and the ability to drive the UI.",
-                13f,
-                Color.DKGRAY,
-            ),
+        introView = label(
+            "Debug tool access for this app. Share the code below only with the tool you are using " +
+                "— it grants read access to the app state and the ability to drive the UI.",
+            13f,
+            Color.DKGRAY,
         )
+        root.addView(introView)
 
         statusView = label("", 13f, Color.parseColor("#B00020"))
         root.addView(statusView)
@@ -111,14 +114,15 @@ class CybPairingActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(24), 0, 0)
         }
+        newCodeButton = Button(this).apply {
+            text = "New code"
+            setOnClickListener {
+                CybRuntime.installation()?.pairing?.rotate()
+                refresh()
+            }
+        }
         buttons.addView(
-            Button(this).apply {
-                text = "New code"
-                setOnClickListener {
-                    CybRuntime.installation()?.pairing?.rotate()
-                    refresh()
-                }
-            },
+            newCodeButton,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         buttons.addView(
@@ -142,7 +146,16 @@ class CybPairingActivity : Activity() {
             return
         }
 
+        if (installation.signatureMode) {
+            refreshSignatureMode(installation)
+            return
+        }
+
         statusView.text = ""
+        introView.text = "Debug tool access for this app. Share the code below only with the tool you " +
+            "are using — it grants read access to the app state and the ability to drive the UI."
+        newCodeButton.visibility = View.VISIBLE
+        pinView.visibility = View.VISIBLE
         val pin = installation.pairing.currentOrRotate()
         pinView.text = if (pin.length == CybProtocol.PIN_LENGTH) {
             "${pin.take(3)} ${pin.drop(3)}"
@@ -155,6 +168,23 @@ class CybPairingActivity : Activity() {
             "Code expired — press \"New code\""
         } else {
             String.format(Locale.US, "Valid for %d:%02d", remainingMs / 60_000, (remainingMs / 1000) % 60)
+        }
+    }
+
+    /** Signature builds need no PIN: the caller proves itself with a key provisioned at build time. */
+    private fun refreshSignatureMode(installation: CybInstallation) {
+        statusView.text = ""
+        introView.text = "Debug tool access for this app is guarded by app-signature keys. " +
+            "There is no PIN: pair with a key whose id is listed below."
+        pinView.visibility = View.GONE
+        newCodeButton.visibility = View.GONE
+
+        val keyIds = installation.allowList.keyIds()
+        val pairedKey = installation.tokens.pairedKeyId()
+        expiresView.text = buildString {
+            append("Provisioned keys: ")
+            append(if (keyIds.isEmpty()) "none" else keyIds.joinToString(", "))
+            if (pairedKey != null) append("\nPaired key: ").append(pairedKey)
         }
     }
 
