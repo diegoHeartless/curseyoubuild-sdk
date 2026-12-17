@@ -11,6 +11,7 @@ import com.curseyoubuild.sdk.internal.LogEntry
 import com.curseyoubuild.sdk.internal.MainThread
 import com.curseyoubuild.sdk.internal.ToolResult
 import com.curseyoubuild.sdk.internal.ui.InputDriver
+import com.curseyoubuild.sdk.internal.ui.NodeItem
 import com.curseyoubuild.sdk.internal.ui.Selector
 import com.curseyoubuild.sdk.internal.ui.ViewTree
 
@@ -43,11 +44,26 @@ internal class InputTools(private val installation: CybInstallation) {
 
         val activity = Tools.requireActivity(installation)
         val target = MainThread.run { resolve(activity, selector) }
-        MainThread.run { InputDriver.tapView(activity, target, longPress, durationMs) }
+        MainThread.run {
+            val view = target.view
+            if (view != null) {
+                InputDriver.tapView(activity, view, longPress, durationMs)
+            } else {
+                // Compose nodes have no View: tap their semantics bounds center.
+                InputDriver.tap(
+                    activity,
+                    target.node.centerX.toFloat(),
+                    target.node.centerY.toFloat(),
+                    longPress,
+                    durationMs,
+                )
+            }
+        }
         settle(args)
         return ToolResult(
             linkedMapOf(
-                "tapped" to (ViewTree.describe(target, 0).shortName()),
+                "tapped" to (target.node.id ?: target.node.text ?: target.node.contentDescription
+                    ?: target.node.className ?: target.node.source),
                 "selector" to selector.describe(),
                 "screen" to installation.activities.currentScreen(),
             ),
@@ -61,15 +77,28 @@ internal class InputTools(private val installation: CybInstallation) {
         val submit = args.bool("submit", false)
         val activity = Tools.requireActivity(installation)
 
-        val target: View? = if (selector != null) {
+        val target: NodeItem? = if (selector != null) {
             MainThread.run { resolve(activity, selector) }
         } else {
             null
         }
 
         val how = MainThread.run {
-            if (target != null) InputDriver.tapView(activity, target, longPress = false, durationMs = 0)
-            InputDriver.typeText(activity, target, text, clear, submit)
+            if (target != null) {
+                val view = target.view
+                if (view != null) {
+                    InputDriver.tapView(activity, view, longPress = false, durationMs = 0)
+                } else {
+                    InputDriver.tap(
+                        activity,
+                        target.node.centerX.toFloat(),
+                        target.node.centerY.toFloat(),
+                        longPress = false,
+                        durationMs = 0,
+                    )
+                }
+            }
+            InputDriver.typeText(activity, target?.view, text, clear, submit)
         }
         settle(args)
         return ToolResult(
@@ -178,8 +207,13 @@ internal class InputTools(private val installation: CybInstallation) {
         }
     }
 
-    /** Resolves a selector to exactly one live view; the caller runs this on the main thread. */
-    private fun resolve(activity: Activity, selector: Selector): View {
+    /**
+     * Resolves a selector to one live node; the caller runs this on the main thread.
+     *
+     * View nodes carry the [View] itself; Compose nodes have none and are driven through their
+     * semantics bounds center instead.
+     */
+    private fun resolve(activity: Activity, selector: Selector): NodeItem {
         val matches = ViewTree.findAll(activity, selector, MAX_MATCHES)
         if (matches.isEmpty()) {
             val hint = runCatching {
@@ -194,11 +228,13 @@ internal class InputTools(private val installation: CybInstallation) {
             )
         }
         val item = matches.getOrNull(selector.index) ?: matches.first()
-        return item.view ?: throw CybToolException(
-            CybError.NOT_SUPPORTED,
-            "${selector.describe()} matched a Compose node, which has no view to tap; " +
-                "pass its bounds center as x/y instead",
-        )
+        if (item.view == null && !item.node.hasBounds) {
+            throw CybToolException(
+                CybError.NOT_SUPPORTED,
+                "${selector.describe()} matched a hidden or zero-size Compose node; nothing to tap",
+            )
+        }
+        return item
     }
 
     /** Gives the UI a chance to react so the next tool call sees a settled screen. */

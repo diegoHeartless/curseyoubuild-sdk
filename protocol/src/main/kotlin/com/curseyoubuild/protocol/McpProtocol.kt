@@ -28,7 +28,7 @@ object McpProtocol {
 
     const val SERVER_NAME = "curseyoubuild"
     const val SERVER_TITLE = "Curse You Build"
-    const val SERVER_VERSION = "0.1.0"
+    const val SERVER_VERSION = "0.2.0"
 
     /** Capability block advertised by `initialize`. */
     fun serverCapabilities(): Map<String, Any?> = mapOf(

@@ -16,6 +16,7 @@ internal object ComposeSemantics {
     private const val SEMANTICS_PROPERTIES = "androidx.compose.ui.semantics.SemanticsProperties"
     private const val SEMANTICS_ACTIONS = "androidx.compose.ui.semantics.SemanticsActions"
     private const val SEMANTICS_CONFIGURATION = "androidx.compose.ui.semantics.SemanticsConfiguration"
+    private const val SEMANTICS_CONFIGURATION_KT = "androidx.compose.ui.semantics.SemanticsConfigurationKt"
     private const val SEMANTICS_NODE = "androidx.compose.ui.semantics.SemanticsNode"
     private const val SEMANTICS_OWNER = "androidx.compose.ui.semantics.SemanticsOwner"
     private const val ANNOTATED_STRING = "androidx.compose.ui.text.AnnotatedString"
@@ -26,7 +27,13 @@ internal object ComposeSemantics {
         val getChildren: Method,
         val getConfig: Method,
         val getBoundsInRoot: Method,
-        val getOrNull: Method,
+        /** `SemanticsConfiguration.getOrNull` as a member, if a Compose version ever declares it so. */
+        val getOrNullMember: Method?,
+        /**
+         * `SemanticsConfiguration.getOrNull` is a Kotlin extension in Compose: the bytecode method
+         * lives on `SemanticsConfigurationKt` as a static `(SemanticsConfiguration, key) -> value`.
+         */
+        val getOrNullExtension: Method?,
         val properties: Any,
         val actions: Any,
         val annotatedStringText: Method,
@@ -39,7 +46,10 @@ internal object ComposeSemantics {
             actions.javaClass.getMethod(getter).invoke(actions)
                 ?: throw IllegalStateException("semantics action $getter is null")
 
-        fun read(config: Any, key: Any): Any? = runCatching { getOrNull.invoke(config, key) }.getOrNull()
+        fun read(config: Any, key: Any): Any? = runCatching {
+            val member = getOrNullMember
+            if (member != null) member.invoke(config, key) else getOrNullExtension!!.invoke(null, config, key)
+        }.getOrNull()
     }
 
     @Volatile
@@ -175,6 +185,13 @@ internal object ComposeSemantics {
             val semanticsNodeClass = Class.forName(SEMANTICS_NODE)
             val configClass = Class.forName(SEMANTICS_CONFIGURATION)
             val propertyKeyClass = Class.forName("androidx.compose.ui.semantics.SemanticsPropertyKey")
+            val getOrNullMember = runCatching { configClass.getMethod("getOrNull", propertyKeyClass) }.getOrNull()
+            val getOrNullExtension = runCatching {
+                Class.forName(SEMANTICS_CONFIGURATION_KT).getMethod("getOrNull", configClass, propertyKeyClass)
+            }.getOrNull()
+            if (getOrNullMember == null && getOrNullExtension == null) {
+                throw NoSuchMethodException("SemanticsConfiguration.getOrNull")
+            }
 
             val built = Accessors(
                 getSemanticsOwner = composeViewClass.getMethod("getSemanticsOwner"),
@@ -182,7 +199,8 @@ internal object ComposeSemantics {
                 getChildren = semanticsNodeClass.getMethod("getChildren"),
                 getConfig = semanticsNodeClass.getMethod("getConfig"),
                 getBoundsInRoot = semanticsNodeClass.getMethod("getBoundsInRoot"),
-                getOrNull = configClass.getMethod("getOrNull", propertyKeyClass),
+                getOrNullMember = getOrNullMember,
+                getOrNullExtension = getOrNullExtension,
                 properties = Class.forName(SEMANTICS_PROPERTIES).getField("INSTANCE").get(null)!!,
                 actions = Class.forName(SEMANTICS_ACTIONS).getField("INSTANCE").get(null)!!,
                 annotatedStringText = Class.forName(ANNOTATED_STRING).getMethod("getText"),
